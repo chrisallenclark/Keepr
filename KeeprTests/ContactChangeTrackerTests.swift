@@ -115,4 +115,100 @@ struct ContactChangeTrackerTests {
 
         #expect(tracker.newContacts(in: contacts("a", "b")).map(\.identifier) == ["b"])
     }
+
+    // MARK: - When each contact turned up
+
+    /// Contacts hands out no "date added", so the catch-up list orders itself by
+    /// the moment Keepr first saw each card. That only works if the moment is
+    /// written down once and never rewritten.
+
+    @Test("Each new contact is stamped with the moment it turned up")
+    func newContactsAreTimestamped() {
+        var now = TestDates.now
+        let tracker = ContactChangeTracker(store: MemoryStore(), clock: { now })
+        _ = tracker.newContacts(in: contacts("a"))
+
+        now = TestDates.days(3)
+        _ = tracker.newContacts(in: contacts("a", "b"))
+
+        #expect(tracker.discoveredAt("b") == TestDates.days(3))
+    }
+
+    @Test("A later look doesn't reset the clock on a contact already waiting")
+    func timestampsAreNotRevised() {
+        var now = TestDates.days(-5)
+        let tracker = ContactChangeTracker(store: MemoryStore(), clock: { now })
+        _ = tracker.newContacts(in: contacts("a"))
+        _ = tracker.newContacts(in: contacts("a", "b"))
+        #expect(tracker.discoveredAt("b") == TestDates.days(-5))
+
+        now = TestDates.now
+        _ = tracker.newContacts(in: contacts("a", "b"))
+
+        #expect(tracker.discoveredAt("b") == TestDates.days(-5), "still the day it appeared")
+    }
+
+    @Test("Contacts that arrive later are stamped later, so the list can order them")
+    func arrivalOrderIsRecoverable() throws {
+        var now = TestDates.days(-9)
+        let tracker = ContactChangeTracker(store: MemoryStore(), clock: { now })
+        _ = tracker.newContacts(in: contacts("baseline"))
+
+        now = TestDates.days(-6)
+        _ = tracker.newContacts(in: contacts("baseline", "older"))
+
+        now = TestDates.days(-2)
+        _ = tracker.newContacts(in: contacts("baseline", "older", "newer"))
+
+        let older = try #require(tracker.discoveredAt("older"))
+        let newer = try #require(tracker.discoveredAt("newer"))
+        #expect(newer > older)
+    }
+
+    @Test("Times survive a relaunch, like the identifiers do")
+    func timestampsPersist() {
+        let store = MemoryStore()
+        let first = ContactChangeTracker(store: store, clock: { TestDates.now })
+        _ = first.newContacts(in: contacts("a"))
+        _ = first.newContacts(in: contacts("a", "b"))
+
+        let second = ContactChangeTracker(store: store, clock: { TestDates.days(5) })
+
+        #expect(second.discoveredAt("b") == TestDates.now)
+    }
+
+    @Test("A contact that's been dealt with stops being tracked")
+    func acknowledgedContactsLoseTheirTimestamp() {
+        let tracker = ContactChangeTracker(store: MemoryStore(), clock: { TestDates.now })
+        _ = tracker.newContacts(in: contacts("a"))
+        _ = tracker.newContacts(in: contacts("a", "b"))
+        #expect(tracker.discoveredAt("b") != nil)
+
+        tracker.acknowledge(["b"])
+
+        #expect(tracker.discoveredAt("b") == nil)
+    }
+
+    @Test("A contact deleted from the phone stops being tracked")
+    func deletedContactsLoseTheirTimestamp() {
+        let tracker = ContactChangeTracker(store: MemoryStore(), clock: { TestDates.now })
+        _ = tracker.newContacts(in: contacts("a"))
+        _ = tracker.newContacts(in: contacts("a", "b"))
+        #expect(tracker.discoveredAt("b") != nil)
+
+        _ = tracker.newContacts(in: contacts("a"))
+
+        #expect(tracker.discoveredAt("b") == nil)
+    }
+
+    @Test("Erasing everything forgets the times too")
+    func resetClearsTimestamps() {
+        let tracker = ContactChangeTracker(store: MemoryStore(), clock: { TestDates.now })
+        _ = tracker.newContacts(in: contacts("a"))
+        _ = tracker.newContacts(in: contacts("a", "b"))
+
+        tracker.reset()
+
+        #expect(tracker.discoveryDates.isEmpty)
+    }
 }

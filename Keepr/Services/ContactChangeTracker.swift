@@ -34,27 +34,48 @@ extension UserDefaults: KeyValueStoring {
 /// - **Anything the user has answered — or waved off — is remembered as seen.**
 ///   The same contact is never raised twice.
 ///
-/// Only identifiers are stored. No names, no numbers, nothing readable.
+/// Contacts gives apps no "date added", so the tracker also writes down the
+/// moment it first noticed each card. That is what puts the catch-up list in
+/// newest-first order. It is the time Keepr saw them, not the time the phone
+/// saved them, and the two match closely in the case that matters: you save a
+/// number and open the app the same day.
+///
+/// Only identifiers and those timestamps are stored. No names, no numbers,
+/// nothing readable.
 @MainActor
 final class ContactChangeTracker {
 
     private enum Key {
         static let known = "keepr.knownContactIdentifiers"
         static let hasBaseline = "keepr.hasContactBaseline"
+        static let firstSeen = "keepr.contactFirstSeen"
     }
 
     static let shared = ContactChangeTracker()
 
     private let store: KeyValueStoring
     private var known: Set<String>
+    private var firstSeen: [String: Date]
+    private let clock: () -> Date
 
-    init(store: KeyValueStoring = UserDefaults.standard) {
+    init(store: KeyValueStoring = UserDefaults.standard, clock: @escaping () -> Date = { Date() }) {
         self.store = store
+        self.clock = clock
         let data = store.storedData(forKey: Key.known) ?? Data()
         self.known = (try? JSONDecoder().decode(Set<String>.self, from: data)) ?? []
+        let seen = store.storedData(forKey: Key.firstSeen) ?? Data()
+        self.firstSeen = (try? JSONDecoder().decode([String: Date].self, from: seen)) ?? [:]
     }
 
     var hasBaseline: Bool { store.storedFlag(forKey: Key.hasBaseline) }
+
+    /// When each waiting contact was first noticed, keyed by identifier.
+    ///
+    /// Cards that were already here before Keepr started keeping times are
+    /// absent, which sorts them last — correctly, since they are the oldest.
+    var discoveryDates: [String: Date] { firstSeen }
+
+    func discoveredAt(_ identifier: String) -> Date? { firstSeen[identifier] }
 
     /// Contacts that weren't there the last time Keepr looked.
     ///
@@ -73,6 +94,7 @@ final class ContactChangeTracker {
         let unseen = contacts.filter { !known.contains($0.identifier) }
         let pruned = known.intersection(current)
         if pruned != known { record(pruned) }
+        stamp(unseen.map(\.identifier), keeping: current)
         return unseen
     }
 
@@ -80,6 +102,7 @@ final class ContactChangeTracker {
     func acknowledge(_ identifiers: [String]) {
         guard !identifiers.isEmpty else { return }
         record(known.union(identifiers))
+        forget(identifiers)
     }
 
     func acknowledge(_ contacts: [ContactSummary]) {
@@ -91,12 +114,39 @@ final class ContactChangeTracker {
     /// re-added contact was silently treated as old.
     func reset() {
         known = []
+        firstSeen = [:]
         store.storeData(nil, forKey: Key.known)
+        store.storeData(nil, forKey: Key.firstSeen)
         store.storeFlag(false, forKey: Key.hasBaseline)
     }
 
     private func record(_ identifiers: Set<String>) {
         known = identifiers
         store.storeData(try? JSONEncoder().encode(identifiers), forKey: Key.known)
+    }
+
+    /// Notes the time an identifier was first seen and never revises it: a
+    /// contact that stays in the queue over several looks keeps the moment it
+    /// actually turned up, not the moment of the most recent glance.
+    private func stamp(_ identifiers: [String], keeping current: Set<String>) {
+        let now = clock()
+        var updated = firstSeen.filter { current.contains($0.key) }
+        for identifier in identifiers where updated[identifier] == nil {
+            updated[identifier] = now
+        }
+        guard updated != firstSeen else { return }
+        recordFirstSeen(updated)
+    }
+
+    private func forget(_ identifiers: [String]) {
+        var updated = firstSeen
+        for identifier in identifiers { updated.removeValue(forKey: identifier) }
+        guard updated != firstSeen else { return }
+        recordFirstSeen(updated)
+    }
+
+    private func recordFirstSeen(_ dates: [String: Date]) {
+        firstSeen = dates
+        store.storeData(try? JSONEncoder().encode(dates), forKey: Key.firstSeen)
     }
 }

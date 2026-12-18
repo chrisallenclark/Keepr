@@ -60,11 +60,20 @@ enum ReviewQueue {
     }
 
     /// New contacts first — those are the ones where the memory is still fresh
-    /// and the answer is about to be lost. Then the backlog, newest first.
+    /// and the answer is about to be lost. Then the backlog. Both halves run
+    /// newest first: the person you added last night is the one you can still
+    /// place, and the one you came here to find.
+    ///
+    /// `discovered` is when Keepr first noticed each contact, from
+    /// `ContactChangeTracker`. Contacts gives apps no "date added", so that
+    /// timestamp is the closest thing to one. A contact with no timestamp — a
+    /// card that was already waiting before Keepr started keeping times — sorts
+    /// after every stamped one, which is right: it is older than all of them.
     static func items(
         newContacts: [ContactSummary],
         people: [Person],
-        vocabulary: MarkerVocabulary = MarkerVocabulary()
+        vocabulary: MarkerVocabulary = MarkerVocabulary(),
+        discovered: [String: Date] = [:]
     ) -> [ReviewItem] {
         // Someone already imported is never "new", even if the tracker hasn't
         // caught up — they belong in the backlog or nowhere.
@@ -72,10 +81,24 @@ enum ReviewQueue {
 
         let fresh = newContacts
             .filter { !linked.contains($0.identifier) }
-            .map { (contact: ContactSummary) in
+            .enumerated()
+            // Ties keep the address book's own order rather than shuffling:
+            // several contacts noticed in the same pass are genuinely
+            // indistinguishable, and a list that reorders itself on every
+            // launch is worse than one that is only roughly right.
+            .sorted { lhs, rhs in
+                let left = discovered[lhs.element.identifier] ?? .distantPast
+                let right = discovered[rhs.element.identifier] ?? .distantPast
+                if left != right { return left > right }
+                return lhs.offset < rhs.offset
+            }
+            .map { (indexed: (offset: Int, element: ContactSummary)) in
                 ReviewItem(
-                    subject: .newContact(contact),
-                    suggestion: ContactCategorizer.suggestion(for: contact, vocabulary: vocabulary)
+                    subject: .newContact(indexed.element),
+                    suggestion: ContactCategorizer.suggestion(
+                        for: indexed.element,
+                        vocabulary: vocabulary
+                    )
                 )
             }
 

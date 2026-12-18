@@ -21,6 +21,10 @@ struct ReviewView: View {
     @Query(sort: \RelationshipTag.sortOrder) private var tags: [RelationshipTag]
 
     @State private var newContacts: [ContactSummary] = []
+    /// When each of those contacts was first noticed, so the list can run
+    /// newest first. Read once in `load()` rather than off the tracker during
+    /// `body`, which would make drawing depend on a mutable singleton.
+    @State private var discovered: [String: Date] = [:]
     @State private var isLoading = true
     @State private var editing: ReviewItem?
 
@@ -28,7 +32,8 @@ struct ReviewView: View {
         ReviewQueue.items(
             newContacts: newContacts,
             people: people,
-            vocabulary: MarkerVocabulary.build(groups: groups, tags: tags)
+            vocabulary: MarkerVocabulary.build(groups: groups, tags: tags),
+            discovered: discovered
         )
     }
 
@@ -92,7 +97,7 @@ struct ReviewView: View {
                 } header: {
                     Text("New in Contacts")
                 } footer: {
-                    Text("Added to your phone since Keepr last looked. Categorize them now, while you still remember how you met.")
+                    Text("Newest first. Added to your phone since Keepr last looked — categorize them now, while you still remember how you met.")
                 }
             }
 
@@ -104,7 +109,7 @@ struct ReviewView: View {
                 } header: {
                     Text("No Type Yet")
                 } footer: {
-                    Text("Already in Keepr, never given a relationship type.")
+                    Text("Already in Keepr, never given a relationship type. Newest first.")
                 }
             }
         }
@@ -206,6 +211,7 @@ struct ReviewView: View {
         }
         let fetched = await contactStore.fetchContacts()
         newContacts = ContactChangeTracker.shared.newContacts(in: fetched)
+        discovered = ContactChangeTracker.shared.discoveryDates
         isLoading = false
     }
 

@@ -143,6 +143,57 @@ struct ReviewQueueTests {
         #expect(items.map(\.name) == ["Newer Person", "Older Person"])
     }
 
+    @Test("New contacts run newest first, not alphabetically")
+    func freshContactsAreNewestFirst() {
+        // Deliberately alphabetical coming in, the way Contacts hands them over.
+        let incoming = [
+            contact("abbott", given: "Aaron", family: "Abbott"),
+            contact("brooks", given: "Bea", family: "Brooks"),
+            contact("crane", given: "Cal", family: "Crane")
+        ]
+
+        let items = ReviewQueue.items(
+            newContacts: incoming,
+            people: [],
+            discovered: [
+                "abbott": TestDates.days(-10),
+                "brooks": TestDates.days(-1),
+                "crane": TestDates.days(-4)
+            ]
+        )
+
+        #expect(items.map(\.name) == ["Bea Brooks", "Cal Crane", "Aaron Abbott"])
+    }
+
+    @Test("A contact Keepr never timestamped sorts below the ones it did")
+    func undatedContactsSortLast() {
+        let items = ReviewQueue.items(
+            newContacts: [
+                contact("legacy", given: "Legacy", family: "Card"),
+                contact("recent", given: "Recent", family: "Card")
+            ],
+            people: [],
+            discovered: ["recent": TestDates.days(-2)]
+        )
+
+        #expect(items.map(\.name) == ["Recent Card", "Legacy Card"])
+    }
+
+    @Test("Contacts noticed in the same pass keep the order they arrived in")
+    func sameInstantKeepsIncomingOrder() {
+        let noticed = TestDates.days(-1)
+        let items = ReviewQueue.items(
+            newContacts: [
+                contact("second", given: "Second", family: "In"),
+                contact("first", given: "First", family: "In")
+            ],
+            people: [],
+            discovered: ["first": noticed, "second": noticed]
+        )
+
+        #expect(items.map(\.name) == ["Second In", "First In"])
+    }
+
     @Test("Suggestions ride along with each item, for people and contacts alike")
     func itemsCarrySuggestions() throws {
         let store = try TestStore()
